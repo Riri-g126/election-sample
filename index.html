@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <title>Professional Election Dashboard 2026</title>
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script type="text/javascript" src="https://www.gstatic.com/charts/loader.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Sarabun', sans-serif; background-color: #f8fafc; }
+        .dot { stroke: #fff; stroke-width: 0.5px; transition: all 0.2s; }
+        .dot:hover { stroke: #000; stroke-width: 1.5px; r: 7px; cursor: pointer; }
+        .tab-active { background-color: #1e293b; color: white; border-color: #1e293b; }
+        #tooltip { position: absolute; opacity: 0; background: white; padding: 12px; border-radius: 8px; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1); pointer-events: none; z-index: 100; border: 1px solid #e2e8f0; }
+        .hidden { display: none; }
+    </style>
+</head>
+<body class="pb-12">
+
+    <nav class="bg-slate-900 text-white p-6 shadow-xl mb-8">
+        <div class="container mx-auto text-center">
+            <h1 class="text-3xl font-bold italic">THAILAND ELECTION ANALYTICS</h1>
+            <p class="text-slate-400 mt-2">1 วงกลม = 1 ที่นั่ง | วิเคราะห์เสียงข้างมากและการย้ายพรรค</p>
+        </div>
+    </nav>
+
+    <div class="container mx-auto px-4 max-w-6xl">
+        <div class="flex flex-wrap justify-center gap-3 mb-10">
+            <button onclick="switchView('parliament')" id="btn-parliament" class="tab-active px-8 py-3 rounded-full font-bold border-2 transition-all shadow-sm">🗳️ Parliament Dots</button>
+            <button onclick="switchView('bar')" id="btn-bar" class="px-8 py-3 rounded-full font-bold bg-white border-2 text-slate-600 transition-all hover:bg-slate-50">📊 Bar Chart</button>
+            <button onclick="switchView('sankey')" id="btn-sankey" class="px-8 py-3 rounded-full font-bold bg-white border-2 text-slate-600 transition-all hover:bg-slate-50">🔄 Family Transitions</button>
+        </div>
+
+        <div class="bg-white rounded-[3rem] shadow-2xl p-12 relative border border-slate-100 min-h-[750px]">
+            
+            <div id="view-parliament" class="flex flex-col items-center">
+                <div class="text-center mb-6">
+                    <h2 class="text-2xl font-bold text-slate-800">การจัดที่นั่ง ส.ส. 400 ท่าน</h2>
+                    <p class="text-slate-400 text-sm">เรียงตามสังกัดพรรคการเมือง</p>
+                </div>
+                <svg id="parliament-svg" width="800" height="450" viewBox="0 0 800 450"></svg>
+                
+                <div class="mt-8 flex justify-center border-t pt-6 w-full">
+                    <div class="text-center">
+                        <span class="text-xs text-slate-400 block uppercase tracking-widest font-bold">Majority Required</span>
+                        <span class="text-3xl font-black text-indigo-900">201 เสียง</span>
+                    </div>
+                </div>
+            </div>
+
+            <div id="view-bar" class="hidden">
+                <h2 class="text-2xl font-bold text-slate-800 text-center mb-8">เปรียบเทียบที่นั่งรายพรรค</h2>
+                <div class="h-[500px]"><canvas id="barChart"></canvas></div>
+            </div>
+
+            <div id="view-sankey" class="hidden">
+                <h2 class="text-2xl font-bold text-slate-800 text-center mb-8">การเคลื่อนย้ายของตระกูลการเมือง (2566 -> 2569)</h2>
+                <div id="sankey_div" style="height: 550px;"></div>
+            </div>
+
+            <div id="tooltip"></div>
+        </div>
+    </div>
+
+    <script>
+        const partyColors = { "ประชาชน": "#f47932", "เพื่อไทย": "#df1f26", "ภูมิใจไทย": "#2d3e94", "พลังประชารัฐ": "#004097", "ประชาธิปัตย์": "#0090d4", "รวมไทยสร้างชาติ": "#002a64", "อื่นๆ": "#94a3b8" };
+        let winnersData, baanyaiData, barChart;
+
+        google.charts.load('current', {'packages':['sankey']});
+
+        async function init() {
+            try {
+                // โหลดข้อมูล (ตรวจสอบชื่อไฟล์ให้ตรงกับในเครื่อง)
+                winnersData = await d3.csv("summary_winners-2.csv");
+                baanyaiData = await d3.csv("ผลการเลือกตั้ง 2569 ของบ้านใหญ่แบบแบ่งเขต [ข้อมูลดิบ] - ข้อมูลบ้านใหญ่ในการเลือกตั้ง 2569.csv");
+                
+                drawParliamentDots();
+                switchView('parliament');
+            } catch (e) {
+                console.error(e);
+                alert("เกิดข้อผิดพลาด: โปรดรันผ่าน Live Server และเช็คชื่อไฟล์ CSV");
+            }
+        }
+
+        function switchView(view) {
+            ['parliament', 'bar', 'sankey'].forEach(v => d3.select(`#view-${v}`).classed('hidden', true));
+            d3.selectAll("button").classed('tab-active', false).classed('bg-white', true).classed('text-slate-600', true);
+            
+            d3.select(`#view-${view}`).classed('hidden', false);
+            d3.select(`#btn-${view}`).classed('tab-active', true).classed('bg-white', false).classed('text-slate-600', false);
+
+            if (view === 'bar') drawBarChart();
+            if (view === 'sankey') drawSankey();
+        }
+
+        // --- ฟังก์ชันจัดเรียงจุดแบบชิดกันไม่ทับซ้อน (Parliament Dot Chart) ---
+        function drawParliamentDots() {
+            const svg = d3.select("#parliament-svg");
+            svg.selectAll("*").remove();
+
+            // 1. เรียงข้อมูลตามพรรคเพื่อให้จุดสีเดียวกันอยู่ติดกัน
+            const sortedData = [...winnersData].sort((a, b) => a.พรรค.localeCompare(b.พรรค));
+            
+            const centerX = 400;
+            const centerY = 400;
+            const dots = [];
+            const numSeats = sortedData.length;
+            
+            // 2. ตั้งค่าระยะห่าง
+            const dotRadius = 5.5;   // ขนาดรัศมีของวงกลม
+            const padding = 2.5;     // ระยะห่างระหว่างวงกลม
+            const distanceBetweenDots = (dotRadius + padding) * 2;
+            
+            let currentSeat = 0;
+            let radius = 100; // รัศมีวงในสุด
+
+            // 3. คำนวณพิกัดทีละแถว (Arc by Arc)
+            while (currentSeat < numSeats) {
+                const circumference = Math.PI * radius; // ความยาวเส้นรอบวงครึ่งวงกลม
+                const seatsInRow = Math.floor(circumference / distanceBetweenDots);
+                const actualSeats = Math.min(seatsInRow, numSeats - currentSeat);
+                
+                for (let i = 0; i < actualSeats; i++) {
+                    // กระจายจุดให้เต็ม 180 องศาในแต่ละแถว
+                    const angle = Math.PI + (i / (actualSeats - 1 || 1)) * Math.PI;
+                    
+                    dots.push({
+                        x: centerX + radius * Math.cos(angle),
+                        y: centerY + radius * Math.sin(angle),
+                        data: sortedData[currentSeat]
+                    });
+                    currentSeat++;
+                }
+                radius += distanceBetweenDots; // ขยับรัศมีออกไปแถวถัดไป
+            }
+
+            // 4. วาดจุดลงบน SVG
+            svg.selectAll("circle")
+                .data(dots)
+                .enter().append("circle")
+                .attr("cx", d => d.x)
+                .attr("cy", d => d.y)
+                .attr("r", dotRadius)
+                .attr("class", "dot")
+                .attr("fill", d => partyColors[d.data.พรรค] || partyColors["อื่นๆ"])
+                .on("mouseover", (event, d) => {
+                    d3.select("#tooltip")
+                        .style("opacity", 1)
+                        .html(`
+                            <div class="text-xs font-bold text-slate-400 uppercase">${d.data.จังหวัด} เขต ${d.data.เขต}</div>
+                            <div class="text-sm font-bold text-slate-800">${d.data.ผู้ชนะ}</div>
+                            <div class="text-xs" style="color:${partyColors[d.data.พรรค]}">พรรค${d.data.พรรค}</div>
+                        `)
+                        .style("left", (event.pageX + 15) + "px")
+                        .style("top", (event.pageY - 15) + "px");
+                })
+                .on("mouseout", () => d3.select("#tooltip").style("opacity", 0));
+        }
+
+        // --- ฟังก์ชันอื่นๆ ---
+        function drawBarChart() {
+            const ctx = document.getElementById('barChart').getContext('2d');
+            if (barChart) barChart.destroy();
+            const counts = d3.rollup(winnersData, v => v.length, d => d.พรรค);
+            const sorted = Array.from(counts).sort((a,b) => b[1]-a[1]);
+
+            barChart = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: sorted.map(d => d[0]),
+                    datasets: [{ data: sorted.map(d => d[1]), backgroundColor: sorted.map(d => partyColors[d[0]] || partyColors["อื่นๆ"]), borderRadius: 8 }]
+                },
+                options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
+            });
+        }
+
+        function drawSankey() {
+            const flows = d3.rollup(baanyaiData, v => v.length, d => d['สังกัดพรรค 2566'] || 'ไม่ระบุ', d => (d['สังกัดพรรค 2569'] || 'ไม่ระบุ') + " ");
+            const rows = [];
+            flows.forEach((targets, src) => targets.forEach((count, tgt) => rows.push([src, tgt, count])));
+            
+            const dataTable = new google.visualization.DataTable();
+            dataTable.addColumn('string', 'From'); dataTable.addColumn('string', 'To'); dataTable.addColumn('number', 'Seats');
+            dataTable.addRows(rows);
+
+            new google.visualization.Sankey(document.getElementById('sankey_div')).draw(dataTable, {
+                sankey: { link: { colorMode: 'gradient', fillOpacity: 0.2 }, node: { label: { bold: true }, nodePadding: 20 } }
+            });
+        }
+
+        init();
+    </script>
+</body>
+</html>
